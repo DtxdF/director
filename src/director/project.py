@@ -28,6 +28,7 @@
 # OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 import copy
+import fcntl
 import os
 import psutil
 import re
@@ -71,6 +72,8 @@ class Project(director.keys.Key):
             locksdir = f"{locksdir}/{name}"
 
             self.lock_keys = director.keys.Key(locksdir)
+
+        self.__lock_fd = None
 
         super().__init__(self.directory)
 
@@ -184,25 +187,44 @@ class Project(director.keys.Key):
         if self.lock_keys is None:
             self.__raise_LocksNotFound()
 
-        if self.locked():
-            lockfile = self.lock_keys.get_keyfile("lock")
+        lockfile = self.lock_keys.get_keyfile("lock")
 
-            raise director.exceptions.ProjectLocked(f"{self.name}: Project locked. Run `rm -f {lockfile}` " \
-                    "if you are sure that no other process is locking this project.")
+        if self.__lock_fd is None:
+            self.__lock_fd = open(lockfile, "a")
 
-        self.lock_keys.set_key("lock", "")
+        try:
+            fcntl.flock(self.__lock_fd.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            self.__lock_fd.close()
+            self.__lock_fd = None
+            raise director.exceptions.ProjectLocked(f"{self.name}: Project locked by another process.")
 
     def locked(self):
         if self.lock_keys is None:
             self.__raise_LocksNotFound()
 
-        return self.lock_keys.has_key("lock")
+        if not self.lock_keys.has_key("lock"):
+            return False
+
+        lockfile = self.lock_keys.get_keyfile("lock")
+
+        with open(lockfile, "a") as fd:
+            try:
+                fcntl.flock(fd.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+                return False
+            except BlockingIOError:
+                return True
 
     def unlock(self):
         if self.lock_keys is None:
             self.__raise_LocksNotFound()
 
-        self.lock_keys.unset_key("lock")
+        if self.__lock_fd is None:
+            return
+
+        self.__lock_fd.close()
+        self.__lock_fd = None
 
     def parse_next_spec(self):
         if self.next_spec is not None:
