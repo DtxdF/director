@@ -187,6 +187,9 @@ class Project(director.keys.Key):
         if self.lock_keys is None:
             self.__raise_LocksNotFound()
 
+        if not self.lock_keys.has_key("lock"):
+            self.lock_keys.set_key("lock", "")
+
         lockfile = self.lock_keys.get_keyfile("lock")
 
         if self.__lock_fd is None:
